@@ -8,6 +8,10 @@ require("dotenv").config();
 
 const userRoutes = require('./routes/userRoutes');
 const accountRoutes = require('./routes/accountRoutes');
+const transactionRoutes = require('./routes/transactionRoutes');
+const loanRoutes = require('./routes/loanRoutes');
+const loanRepaymentRoutes = require('./routes/loanRepaymentRoutes');
+const adminLogRoutes = require('./routes/adminLogRoutes');
 
 const app = express();
 
@@ -21,6 +25,10 @@ app.use(cors());
 // Routes
 app.use('/api/users', userRoutes);
 app.use('/api/accounts', accountRoutes);
+app.use('/api/transactions', transactionRoutes);
+app.use('/api/loans', loanRoutes);
+app.use('/api/loan-repayments', loanRepaymentRoutes);
+app.use('/api/admin-logs', adminLogRoutes);
 
 app.get("/", (req, res) => {
     res.status(200).json({

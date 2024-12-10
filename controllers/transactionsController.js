@@ -1,0 +1,124 @@
+const db = require('../config/db');
+
+exports.getAllTransactions = async (req, res) => {
+    try {
+        const [transactions] = await db.query('SELECT * FROM Transactions ORDER BY transaction_date DESC');
+        res.json(transactions);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.getTransactionsByAccountId = async (req, res) => {
+    const { accountId } = req.params;
+    try {
+        const [transactions] = await db.query(
+            'SELECT * FROM Transactions WHERE account_id = ? ORDER BY transaction_date DESC',
+            [accountId]
+        );
+        res.json(transactions);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.addTransaction = async (req, res) => {
+    const { account_id, transaction_type, amount, description } = req.body;
+
+    if (!account_id || !transaction_type || !amount || amount <= 0) {
+        return res.status(400).json({ message: 'Invalid transaction details' });
+    }
+
+    try {
+        const [account] = await db.query('SELECT * FROM Accounts WHERE account_id = ?', [account_id]);
+        if (account.length === 0) {
+            return res.status(404).json({ message: 'Account not found' });
+        }
+
+        await db.query(
+            'INSERT INTO Transactions (account_id, transaction_type, amount, description) VALUES (?, ?, ?, ?)',
+            [account_id, transaction_type, amount, description || null]
+        );
+
+        res.status(201).json({ message: 'Transaction logged successfully' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.updateTransaction = async (req, res) => {
+    const { id } = req.params;
+    const { transaction_type, amount, description } = req.body;
+
+    if (!transaction_type && !amount && !description) {
+        return res.status(400).json({ message: 'No fields provided to update' });
+    }
+
+    try {
+        const [transaction] = await db.query('SELECT * FROM Transactions WHERE transaction_id = ?', [id]);
+        if (transaction.length === 0) {
+            return res.status(404).json({ message: 'Transaction not found' });
+        }
+
+        await db.query('UPDATE Transactions SET transaction_type = ?, amount = ?, description = ? WHERE transaction_id = ?', [
+            transaction_type || transaction[0].transaction_type,
+            amount || transaction[0].amount,
+            description || transaction[0].description,
+            id,
+        ]);
+
+        res.json({ message: 'Transaction updated successfully' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.deleteTransaction = async (req, res) => {
+    const { id } = req.params;
+
+    try {
+        const [transaction] = await db.query('SELECT * FROM Transactions WHERE transaction_id = ?', [id]);
+        if (transaction.length === 0) {
+            return res.status(404).json({ message: 'Transaction not found' });
+        }
+
+        await db.query('DELETE FROM Transactions WHERE transaction_id = ?', [id]);
+
+        res.json({ message: 'Transaction deleted successfully' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.getTransactionsByType = async (req, res) => {
+    const { type } = req.params;
+
+    if (type !== 'deposit' && type !== 'withdrawal') {
+        return res.status(400).json({ message: 'Invalid transaction type' });
+    }
+
+    try {
+        const [transactions] = await db.query(
+            'SELECT * FROM Transactions WHERE transaction_type = ? ORDER BY transaction_date DESC',
+            [type]
+        );
+        res.json(transactions);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.getTotalTransactions = async (req, res) => {
+    const { accountId } = req.params;
+
+    try {
+        const [result] = await db.query(
+            'SELECT COUNT(*) AS total_transactions, SUM(amount) AS total_amount FROM Transactions WHERE account_id = ?',
+            [accountId]
+        );
+
+        res.json(result[0]);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};

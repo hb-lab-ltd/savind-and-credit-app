@@ -7,6 +7,7 @@ const {
     confirmLogin,
     updateUser,
     deleteUser,
+    resetPassword,
 } = require('../controllers/userController');
 const { protect, validateTokenVersion } = require('../middleware/authMiddleware');
 
@@ -14,7 +15,8 @@ const router = express.Router();
 
 router.post('/register', registerUser);
 router.post('/login', loginUser);
-router.post('/confirm-login', confirmLogin); 
+router.post('/confirm-login', confirmLogin);
+router.post('/reset-password', protect, resetPassword); 
 
 router.get('/', getAllUsers);
 router.get('/:id', protect, validateTokenVersion, getUserById);

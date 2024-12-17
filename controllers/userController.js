@@ -2,6 +2,7 @@ const db = require('../config/db');
 const bcrypt = require('bcrypt'); 
 const jwt = require('jsonwebtoken'); 
 const nodemailer = require('nodemailer'); 
+const crypto = require('crypto');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret';
 
@@ -91,6 +92,15 @@ exports.confirmLogin = async (req, res) => {
      { expiresIn: '1d' }
  );
 
+ if (userData.first_time_login) {
+    return res.json({
+        message: 'OTP confirmed. Please reset your password.',
+        firstTimeLogin: true,
+        userId: userData.user_id,
+        token, 
+    });
+}
+
         res.json({ message: 'Login successful', token });
     } catch (error) {
         console.error('Error during OTP confirmation:', error);
@@ -125,7 +135,6 @@ exports.registerUser = async (req, res) => {
     const {
         name,
         email,
-        password,
         identification_number,
         date_of_birth,
         place_of_birth,
@@ -148,7 +157,8 @@ exports.registerUser = async (req, res) => {
             return res.status(400).json({ message: 'Email already in use' });
         }
 
-        const hashedPassword = await bcrypt.hash(password, 10);
+        const defaultPassword = crypto.randomBytes(4).toString('hex'); // 8-character random password
+        const hashedPassword = await bcrypt.hash(defaultPassword, 10);
 
         const [result] = await db.query(
             `INSERT INTO Users (name, email, password_hash, identification_number, date_of_birth, place_of_birth, 
@@ -175,7 +185,16 @@ exports.registerUser = async (req, res) => {
             ]
         );
 
-        res.status(201).json({ message: 'User registered successfully', userId: result.insertId });
+        const mailOptions = {
+            from: process.env.EMAIL_USER,
+            to: email,
+            subject: 'Welcome to the System - Your Default Password',
+            text: `Dear ${name},\n\nYour account has been successfully created. Your default password is: ${defaultPassword}\n\nPlease log in and reset your password immediately.\n\nBest regards,\nThe Team`,
+        };
+
+        await transporter.sendMail(mailOptions);
+
+        res.status(201).json({ message: 'User registered successfully. Default password sent to email.', userId: result.insertId });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -214,3 +233,54 @@ exports.deleteUser = async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 };
+
+exports.resetPassword = async (req, res) => {
+    const { currentPassword, newPassword } = req.body;
+
+    if (!currentPassword || !newPassword) {
+        return res.status(400).json({ message: 'Current password and new password are required.' });
+    }
+
+    try {
+        const userId = req.user.userId; 
+
+      
+        const [user] = await db.query('SELECT email, password_hash, first_time_login FROM Users WHERE user_id = ?', [userId]);
+        if (user.length === 0) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        const userData = user[0];
+
+        const isPasswordValid = await bcrypt.compare(currentPassword, userData.password_hash);
+        if (!isPasswordValid) {
+            return res.status(401).json({ message: 'Current password is incorrect.' });
+        }
+
+        const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+        const [result] = await db.query(
+            'UPDATE Users SET password_hash = ?, first_time_login = ? WHERE user_id = ?',
+            [hashedPassword, false, userId]
+        );
+
+        if (result.affectedRows === 0) {
+            return res.status(404).json({ message: 'User not found.' });
+        }
+
+        const mailOptions = {
+            from: process.env.EMAIL_USER,
+            to: userData.email,
+            subject: 'Password Changed Successfully',
+            text: `Dear User,\n\nYour password has been changed successfully. If you did not perform this action, please contact our support team immediately.\n\nBest regards,\nThe Team`,
+        };
+
+        await transporter.sendMail(mailOptions);
+
+        res.json({ message: 'Password reset successful. You can now log in with your new password.' });
+    } catch (error) {
+        console.error('Error during password reset:', error);
+        res.status(500).json({ error: error.message });
+    }
+};
+

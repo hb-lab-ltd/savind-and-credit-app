@@ -2,12 +2,17 @@ const db = require('../config/db');
 
 exports.logAction = async (admin_id, action, affected_table = null, details = null) => {
     try {
+        if (!admin_id || !action) {
+            throw new Error('Admin ID and action are required for logging');
+        }
+        console.log('Logging action:', { admin_id, action, affected_table, details });
         await db.query(
             'INSERT INTO AdminLogs (admin_id, action, affected_table, details) VALUES (?, ?, ?, ?)',
             [admin_id, action, affected_table, details]
         );
+        console.log('Action logged successfully');
     } catch (error) {
-        console.error('Failed to log admin action:', error.message);
+        console.error('Failed to log admin action:', error.stack || error.message);
     }
 };
 

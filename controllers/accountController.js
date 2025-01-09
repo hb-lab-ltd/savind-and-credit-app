@@ -24,8 +24,8 @@ exports.getAccountById = async (req, res) => {
 };
 
 exports.createAccount = async (req, res) => {
-    const admin_id = req.user.userId; 
-    const { user_id, balance } = req.body; 
+    const admin_id = req.user?.userId;
+    const { user_id, balance } = req.body;
 
     try {
         const [user] = await db.query('SELECT * FROM Users WHERE user_id = ?', [user_id]);
@@ -38,13 +38,22 @@ exports.createAccount = async (req, res) => {
             [user_id, balance || 0]
         );
 
-        await logAction(admin_id, `Created an account for user_id=${user_id}`, 'Accounts', `Account ID=${result.insertId}, Initial Balance=${balance || 0}`);
+        console.log('Account created:', { admin_id, user_id, balance, accountId: result.insertId });
+
+        await logAction(
+            admin_id,
+            `Created an account for user_id=${user_id}`,
+            'Accounts',
+            `Account ID=${result.insertId}, Initial Balance=${balance || 0}`
+        );
 
         res.status(201).json({ message: 'Account created successfully', accountId: result.insertId });
     } catch (error) {
+        console.error('Failed to create account:', error.stack || error.message);
         res.status(500).json({ error: error.message });
     }
 };
+
 
 exports.updateAccount = async (req, res) => {
     const admin_id = req.user.userId; 

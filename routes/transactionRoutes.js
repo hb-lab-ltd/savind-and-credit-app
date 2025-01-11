@@ -7,12 +7,16 @@ const {
     deleteTransaction,
     getTransactionsByType,
     getTotalTransactions,
+    getAllUserTransactions,
+    getTotalUserTransactions,
 } = require('../controllers/transactionsController');
 const { protect } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
 router.get('/', protect, getAllTransactions);
+router.get('/user', protect, getAllUserTransactions);
+router.get('/userbalance', protect, getTotalUserTransactions);
 router.get('/:accountId', protect, getTransactionsByAccountId);
 router.post('/', protect, addTransaction);
 router.put('/:id', protect, updateTransaction);

@@ -9,6 +9,69 @@ exports.getAllTransactions = async (req, res) => {
     }
 };
 
+
+exports.getAllUserTransactions = async (req, res) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId) {
+            return res.status(400).json({ error: "User ID is required" });
+        }
+
+        const [transactions] = await db.query(`
+            SELECT 
+                t.transaction_id,
+                t.account_id,
+                t.transaction_type,
+                t.amount,
+                t.transaction_date,
+                t.description
+            FROM 
+                Users u
+            JOIN 
+                Accounts a ON u.user_id = a.user_id
+            JOIN 
+                Transactions t ON a.account_id = t.account_id
+            WHERE 
+                u.user_id = ?
+            ORDER BY 
+                t.transaction_date DESC
+        `, [userId]);
+
+        res.json(transactions);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+exports.getTotalUserTransactions = async (req, res) => {
+    try {
+        const userId = req.user?.userId;
+        if (!userId) {
+            return res.status(400).json({ error: "User ID is required" });
+        }
+
+        const [result] = await db.query(`
+            SELECT 
+                SUM(t.amount) AS total_transactions
+            FROM 
+                Users u
+            JOIN 
+                Accounts a ON u.user_id = a.user_id
+            JOIN 
+                Transactions t ON a.account_id = t.account_id
+            WHERE 
+                u.user_id = ?
+            AND t.transaction_type = 'deposit'
+        `, [userId]);
+
+        const totalTransactions = result[0].total_transactions || 0; 
+        res.json({ total_transactions: totalTransactions });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+
 exports.getTransactionsByAccountId = async (req, res) => {
     const { accountId } = req.params;
     try {

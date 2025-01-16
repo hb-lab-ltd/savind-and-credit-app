@@ -1,15 +1,36 @@
 const db = require('../config/db');
 const { logAction } = require('./adminLogController');
+const nodemailer = require('nodemailer');
 
+const transporter = nodemailer.createTransport({
+    service: 'gmail',
+    auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+    },
+});
+
+// Get all accounts
 exports.getAllAccounts = async (req, res) => {
     try {
-        const [accounts] = await db.query('SELECT * FROM Accounts');
+        const [accounts] = await db.query(`
+            SELECT 
+                a.*,
+                u.*
+            FROM 
+                Accounts a
+            JOIN 
+                Users u ON a.user_id = u.user_id
+        `);
+
         res.json(accounts);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 };
 
+
+// Get account by ID
 exports.getAccountById = async (req, res) => {
     const { id } = req.params;
     try {
@@ -23,6 +44,7 @@ exports.getAccountById = async (req, res) => {
     }
 };
 
+// Create a new account
 exports.createAccount = async (req, res) => {
     const admin_id = req.user?.userId;
     const { user_id, balance } = req.body;
@@ -38,8 +60,6 @@ exports.createAccount = async (req, res) => {
             [user_id, balance || 0]
         );
 
-        console.log('Account created:', { admin_id, user_id, balance, accountId: result.insertId });
-
         await logAction(
             admin_id,
             `Created an account for user_id=${user_id}`,
@@ -49,15 +69,14 @@ exports.createAccount = async (req, res) => {
 
         res.status(201).json({ message: 'Account created successfully', accountId: result.insertId });
     } catch (error) {
-        console.error('Failed to create account:', error.stack || error.message);
         res.status(500).json({ error: error.message });
     }
 };
 
-
+// Update an account
 exports.updateAccount = async (req, res) => {
-    const admin_id = req.user.userId; 
-    const { id } = req.params; 
+    const admin_id = req.user.userId;
+    const { id } = req.params;
     const updates = req.body;
 
     try {
@@ -75,9 +94,10 @@ exports.updateAccount = async (req, res) => {
     }
 };
 
+// Delete an account
 exports.deleteAccount = async (req, res) => {
-    const admin_id = req.user.userId; 
-    const { id } = req.params; 
+    const admin_id = req.user.userId;
+    const { id } = req.params;
 
     try {
         const [result] = await db.query('DELETE FROM Accounts WHERE account_id = ?', [id]);
@@ -94,10 +114,30 @@ exports.deleteAccount = async (req, res) => {
     }
 };
 
+const generateTransactionID = async () => {
+    let isUnique = false;
+    let transactionNumber;
+
+    while (!isUnique) {
+        // Generate a random 9-digit number
+        transactionNumber = Math.floor(100000000 + Math.random() * 900000000);
+
+        // Check if the transaction number is unique in the database
+        const [existing] = await db.query('SELECT * FROM Transactions WHERE transaction_number = ?', [transactionNumber]);
+        if (existing.length === 0) {
+            isUnique = true;
+        }
+    }
+
+    return transactionNumber;
+};
+
+// Deposit to an account
 exports.depositToAccount = async (req, res) => {
-    const admin_id = req.user.userId; 
-    const { id } = req.params; 
-    const { amount, description } = req.body; 
+    const admin_id = req.user.userId;
+    const { id } = req.params;
+    const { amount, description } = req.body;
+    const transactionNumber = await generateTransactionID();
 
     if (!amount || amount <= 0) {
         return res.status(400).json({ message: 'Invalid deposit amount' });
@@ -112,11 +152,29 @@ exports.depositToAccount = async (req, res) => {
         await db.query('UPDATE Accounts SET balance = balance + ? WHERE account_id = ?', [amount, id]);
 
         await db.query(
-            'INSERT INTO Transactions (account_id, transaction_type, amount, description) VALUES (?, ?, ?, ?)',
-            [id, 'deposit', amount, description || 'Deposit to account']
+            'INSERT INTO Transactions (account_id, transaction_type, amount, description, transaction_number) VALUES (?, ?, ?, ?, ?)',
+            [id, 'deposit', amount, description || 'Deposit to account', transactionNumber]
         );
 
-        await logAction(admin_id, `Deposited ${amount} to account_id=${id}`, 'Transactions', `Description: ${description || 'Deposit'}`);
+        const [user] = await db.query(`
+            SELECT u.email, u.name, a.accountnumber FROM Accounts a
+            JOIN Users u ON a.user_id = u.user_id
+            WHERE a.account_id = ?
+        `, [id]);
+
+        const email = user.length > 0 ? user[0].email : null;
+        const userAccount =  user[0].accountnumber;
+        if (email) {
+            const mailOptions = {
+                from: process.env.EMAIL_USER,
+                to: email,
+                subject: 'Deposit Notification',
+                text: `A deposit of ${amount} has been made to your account \nTxid:${transactionNumber}.`,
+            };
+            await transporter.sendMail(mailOptions);
+        }
+
+        await logAction(admin_id, `Deposited ${amount} to ${userAccount} with TX-${transactionNumber}`, 'Transactions', `Description: ${description || 'Deposit'}`);
 
         res.json({ message: `Deposited ${amount} to account ${id}` });
     } catch (error) {
@@ -124,11 +182,12 @@ exports.depositToAccount = async (req, res) => {
     }
 };
 
-
+// Withdraw from an account
 exports.withdrawFromAccount = async (req, res) => {
-    const admin_id = req.user.userId; 
-    const { id } = req.params; 
-    const { amount, description } = req.body; 
+    const admin_id = req.user.userId;
+    const { id } = req.params;
+    const { amount, description } = req.body;
+    const transactionNumber = await generateTransactionID();
 
     if (!amount || amount <= 0) {
         return res.status(400).json({ message: 'Invalid withdrawal amount' });
@@ -147,11 +206,29 @@ exports.withdrawFromAccount = async (req, res) => {
         await db.query('UPDATE Accounts SET balance = balance - ? WHERE account_id = ?', [amount, id]);
 
         await db.query(
-            'INSERT INTO Transactions (account_id, transaction_type, amount, description) VALUES (?, ?, ?, ?)',
-            [id, 'withdrawal', amount, description || 'Withdrawal from account']
+            'INSERT INTO Transactions (account_id, transaction_type, amount, description, transaction_number) VALUES (?, ?, ?, ?, ?)',
+            [id, 'withdrawal', amount, description || 'Withdrawal from account', transactionNumber]
         );
 
-        await logAction(admin_id, `Withdrew ${amount} from account_id=${id}`, 'Transactions', `Description: ${description || 'Withdrawal'}`);
+        const [user] = await db.query(`
+            SELECT u.email u.name, a.accountnumber FROM Accounts a
+            JOIN Users u ON a.user_id = u.user_id
+            WHERE a.account_id = ?
+        `, [id]);
+
+        const email = user.length > 0 ? user[0].email : null;
+        const userAccount =  user[0].accountnumber;
+        if (email) {
+            const mailOptions = {
+                from: process.env.EMAIL_USER,
+                to: email,
+                subject: 'Withdrawal Notification',
+                text: `A withdrawal of ${amount} has been made from your account \nTxid:${transactionNumber}.`,
+            };
+            await transporter.sendMail(mailOptions);
+        }
+
+        await logAction(admin_id, `Withdrew ${amount} from ${userAccount} with TX-${transactionNumber}`, 'Transactions', `Description: ${description || 'Withdrawal'}`);
 
         res.json({ message: `Withdrew ${amount} from account ${id}` });
     } catch (error) {

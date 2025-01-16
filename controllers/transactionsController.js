@@ -1,8 +1,27 @@
 const db = require('../config/db');
+const nodemailer = require('nodemailer');
+const { logAction } = require('./adminLogController');
+
+const transporter = nodemailer.createTransport({
+    service: 'gmail',
+    auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+    },
+});
 
 exports.getAllTransactions = async (req, res) => {
     try {
-        const [transactions] = await db.query('SELECT * FROM Transactions ORDER BY transaction_date DESC');
+        const [transactions] = await db.query(` SELECT 
+                t.*,
+                U.*,
+                a.*
+            FROM 
+                Users u
+            JOIN 
+                Accounts a ON u.user_id = a.user_id
+            JOIN 
+                Transactions t ON a.account_id = t.account_id ORDER BY transaction_date DESC`);
         res.json(transactions);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -19,12 +38,9 @@ exports.getAllUserTransactions = async (req, res) => {
 
         const [transactions] = await db.query(`
             SELECT 
-                t.transaction_id,
-                t.account_id,
-                t.transaction_type,
-                t.amount,
-                t.transaction_date,
-                t.description
+                t.*,
+                U.*,
+                a.*
             FROM 
                 Users u
             JOIN 
@@ -86,6 +102,7 @@ exports.getTransactionsByAccountId = async (req, res) => {
 };
 
 exports.addTransaction = async (req, res) => {
+    const admin_id = req.user?.userId;
     const { account_id, transaction_type, amount, description } = req.body;
 
     if (!account_id || !transaction_type || !amount || amount <= 0) {
@@ -93,17 +110,46 @@ exports.addTransaction = async (req, res) => {
     }
 
     try {
-        const [account] = await db.query('SELECT * FROM Accounts WHERE account_id = ?', [account_id]);
+        const [account] = await db.query(`
+            SELECT a.account_id, u.email, u.name 
+            FROM Accounts a
+            JOIN Users u ON a.user_id = u.user_id
+            WHERE a.account_id = ?`,
+            [account_id]
+        );
+
         if (account.length === 0) {
             return res.status(404).json({ message: 'Account not found' });
         }
+
+        const userEmail = account[0].email;
+        const userName =  account[0].email;
 
         await db.query(
             'INSERT INTO Transactions (account_id, transaction_type, amount, description) VALUES (?, ?, ?, ?)',
             [account_id, transaction_type, amount, description || null]
         );
 
+        if (userEmail) {
+            const mailOptions = {
+                from: process.env.EMAIL_USER,
+                to: userEmail,
+                subject: 'Transaction Notification',
+                text: `A new ${transaction_type} transaction of amount ${amount} has been logged successfully for your account.`,
+            };
+
+            await transporter.sendMail(mailOptions);
+        }
+
         res.status(201).json({ message: 'Transaction logged successfully' });
+
+        await logAction(
+            admin_id,
+            `A new ${transaction_type} transaction of amount ${amount} has been added to ${account_id} `,
+            'Transactions',
+            `Transactions ID=${result.insertId}, Ammount=${amount || 0}`
+        );
+
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -140,12 +186,33 @@ exports.deleteTransaction = async (req, res) => {
     const { id } = req.params;
 
     try {
-        const [transaction] = await db.query('SELECT * FROM Transactions WHERE transaction_id = ?', [id]);
+        const [transaction] = await db.query(`
+            SELECT t.transaction_id, u.email 
+            FROM Transactions t
+            JOIN Accounts a ON t.account_id = a.account_id
+            JOIN Users u ON a.user_id = u.user_id
+            WHERE t.transaction_id = ?`,
+            [id]
+        );
+
         if (transaction.length === 0) {
             return res.status(404).json({ message: 'Transaction not found' });
         }
 
+        const userEmail = transaction[0].email;
+
         await db.query('DELETE FROM Transactions WHERE transaction_id = ?', [id]);
+
+        if (userEmail) {
+            const mailOptions = {
+                from: process.env.EMAIL_USER,
+                to: userEmail,
+                subject: 'Transaction Deletion Notification',
+                text: `Your transaction with ID ${id} has been deleted.`,
+            };
+
+            await transporter.sendMail(mailOptions);
+        }
 
         res.json({ message: 'Transaction deleted successfully' });
     } catch (error) {

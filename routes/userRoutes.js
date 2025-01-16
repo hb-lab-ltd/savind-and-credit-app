@@ -18,7 +18,7 @@ router.post('/login', loginUser);
 router.post('/confirm-login', confirmLogin);
 router.post('/reset-password', protect, resetPassword); 
 
-router.get('/', getAllUsers);
+router.get('/',protect, validateTokenVersion, getAllUsers);
 router.get('/:id', protect, validateTokenVersion, getUserById);
 router.put('/:id', protect, validateTokenVersion, updateUser);
 router.delete('/:id', protect, validateTokenVersion, deleteUser);

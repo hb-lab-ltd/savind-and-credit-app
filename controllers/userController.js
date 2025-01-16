@@ -3,6 +3,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken'); 
 const nodemailer = require('nodemailer'); 
 const crypto = require('crypto');
+const { logAction } = require('./adminLogController');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret';
 
@@ -131,6 +132,22 @@ exports.getUserById = async (req, res) => {
     }
 };
 
+const generateAccountNumber = async () => {
+    let isUnique = false;
+    let accountNumber;
+
+    while (!isUnique) {
+        accountNumber = Math.floor(100000 + Math.random() * 900000);
+
+        const [existing] = await db.query('SELECT * FROM Accounts WHERE accountnumber = ?', [accountNumber]);
+        if (existing.length === 0) {
+            isUnique = true;
+        }
+    }
+
+    return accountNumber;
+};
+
 exports.registerUser = async (req, res) => {
     const {
         name,
@@ -157,10 +174,10 @@ exports.registerUser = async (req, res) => {
             return res.status(400).json({ message: 'Email already in use' });
         }
 
-        const defaultPassword = crypto.randomBytes(4).toString('hex'); // 8-character random password
+        const defaultPassword = crypto.randomBytes(4).toString('hex'); 
         const hashedPassword = await bcrypt.hash(defaultPassword, 10);
 
-        const [result] = await db.query(
+        const [userResult] = await db.query(
             `INSERT INTO Users (name, email, password_hash, identification_number, date_of_birth, place_of_birth, 
             residence_place, telephone, address, position, place_of_working, marital_status, spouse_name, 
             spouse_id_number, spouse_telephone, shares, monthly_saving) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -185,17 +202,39 @@ exports.registerUser = async (req, res) => {
             ]
         );
 
+        const userId = userResult.insertId;
+
+        const accountNumber = await generateAccountNumber();
+
+        const [accountResult] = await db.query(
+            'INSERT INTO Accounts (user_id, balance, accountnumber) VALUES (?, ?, ?)',
+            [userId, 0, accountNumber] 
+        );
+
+        await logAction(
+            req.user?.userId,
+            `Registered user ${name} and created an account`,
+            'Users & Accounts',
+            `User ID=${userId}, Account ID=${accountResult.insertId}, Email=${email}, Account Number=${accountNumber}`
+        );
+
         const mailOptions = {
             from: process.env.EMAIL_USER,
             to: email,
-            subject: 'Welcome to the System - Your Default Password',
-            text: `Dear ${name},\n\nYour account has been successfully created. Your default password is: ${defaultPassword}\n\nPlease log in and reset your password immediately.\n\nBest regards,\nThe Team`,
+            subject: 'Welcome to CEPEDHU - Your Default Password',
+            text: `Dear ${name},\n\nYour account has been successfully created. Your account number is: ${accountNumber}.\nYour default password is: ${defaultPassword}\n\nPlease use https://cepedhu.xyz to log in and reset your password immediately.\n\nBest regards,\nThe CEPEDHU WEB DEV Team`,
         };
 
         await transporter.sendMail(mailOptions);
 
-        res.status(201).json({ message: 'User registered successfully. Default password sent to email.', userId: result.insertId });
+        res.status(201).json({
+            message: 'User registered successfully. Default password and account number sent to email.',
+            userId,
+            accountId: accountResult.insertId,
+            accountNumber,
+        });
     } catch (error) {
+        console.error('Error registering user:', error.stack || error.message);
         res.status(500).json({ error: error.message });
     }
 };

@@ -1,6 +1,9 @@
 const db = require('../config/db');
 const { logAction } = require('./adminLogController');
 const nodemailer = require('nodemailer');
+const xlsx = require('xlsx');
+const fs = require('fs');
+const path = require('path');
 
 const transporter = nodemailer.createTransport({
     service: 'gmail',
@@ -182,7 +185,69 @@ exports.depositToAccount = async (req, res) => {
     }
 };
 
-// Withdraw from an account
+
+exports.uploadAndDeposit = async (req, res) => {
+    const admin_id = req.user.userId;
+
+    if (!req.file) {
+        return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    try {
+        const filePath = path.join(__dirname, '../uploads', req.file.filename);
+        const workbook = xlsx.readFile(filePath);
+        const sheetName = workbook.SheetNames[0];
+        const data = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
+
+        for (const row of data) {
+            const { account_id, amount, description } = row;
+            if (!account_id || !amount || amount <= 0) {
+                continue; 
+            }
+
+            const transactionNumber = await generateTransactionID();
+
+            const [account] = await db.query('SELECT * FROM Accounts WHERE account_id = ?', [account_id]);
+            if (account.length === 0) {
+                continue; 
+            }
+
+            await db.query('UPDATE Accounts SET balance = balance + ? WHERE account_id = ?', [amount, account_id]);
+            await db.query(
+                'INSERT INTO Transactions (account_id, transaction_type, amount, description, transaction_number) VALUES (?, ?, ?, ?, ?)',
+                [account_id, 'deposit', amount, description || 'Batch deposit', transactionNumber]
+            );
+
+            const [user] = await db.query(`
+                SELECT u.email, a.accountnumber FROM Accounts a
+                JOIN Users u ON a.user_id = u.user_id
+                WHERE a.account_id = ?
+            `, [account_id]);
+            const userAccount =  user[0].accountnumber;
+            if (user.length > 0) {
+                const email = user[0].email;
+                
+                const mailOptions = {
+                    from: process.env.EMAIL_USER,
+                    to: email,
+                    subject: 'Deposit Notification',
+                    text: `A batch deposit of ${amount} has been made to your account.\nTxid: ${transactionNumber}.`,
+                };
+                await transporter.sendMail(mailOptions);
+            }
+
+            await logAction(admin_id, `Deposited ${amount} to account ${userAccount} with TX-${transactionNumber}`, 'Batch Deposit', `Description: ${description || 'Batch Deposit'}`);
+        }
+
+        fs.unlinkSync(filePath); 
+        res.json({ message: 'Batch deposits completed successfully.' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+};
+
+
+
 exports.withdrawFromAccount = async (req, res) => {
     const admin_id = req.user.userId;
     const { id } = req.params;

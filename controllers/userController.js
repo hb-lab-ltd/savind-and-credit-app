@@ -4,6 +4,8 @@ const jwt = require('jsonwebtoken');
 const nodemailer = require('nodemailer'); 
 const crypto = require('crypto');
 const { logAction } = require('./adminLogController');
+const xlsx = require('xlsx');
+const path = require('path');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret';
 
@@ -102,7 +104,7 @@ exports.confirmLogin = async (req, res) => {
     });
 }
 
-        res.json({ message: 'Login successful', token });
+        res.json({ message: 'Login successful', token, role: userData.role });
     } catch (error) {
         console.error('Error during OTP confirmation:', error);
         res.status(500).json({ error: error.message });
@@ -240,6 +242,113 @@ exports.registerUser = async (req, res) => {
 };
 
 
+exports.registerUsersFromExcel = async (req, res) => {
+    if (!req.file) {
+        return res.status(400).json({ message: 'No file uploaded' });
+    }
+
+    try {
+        // Read the Excel file
+        const filePath = path.join(__dirname, '../uploads', req.file.filename);
+        const workbook = xlsx.readFile(filePath);
+        const sheetName = workbook.SheetNames[0];
+        const data = xlsx.utils.sheet_to_json(workbook.Sheets[sheetName]);
+
+        // Process each user in the Excel sheet
+        for (const row of data) {
+            const {
+                name,
+                email,
+                identification_number,
+                date_of_birth,
+                place_of_birth,
+                residence_place,
+                telephone,
+                address,
+                position,
+                place_of_working,
+                marital_status,
+                spouse_name,
+                spouse_id_number,
+                spouse_telephone,
+                shares,
+                monthly_saving,
+            } = row;
+
+            if (!email || !name) {
+                continue; // Skip if required fields are missing
+            }
+
+            // Check if the user already exists
+            const [existingUser] = await db.query('SELECT * FROM Users WHERE email = ?', [email]);
+            if (existingUser.length > 0) {
+                console.log(`Email already in use: ${email}`);
+                continue; // Skip if email is already in use
+            }
+
+            // Generate a default password and hash it
+            const defaultPassword = crypto.randomBytes(4).toString('hex');
+            const hashedPassword = await bcrypt.hash(defaultPassword, 10);
+
+            // Register the user
+            const [userResult] = await db.query(
+                `INSERT INTO Users (name, email, password_hash, identification_number, date_of_birth, place_of_birth, 
+                residence_place, telephone, address, position, place_of_working, marital_status, spouse_name, 
+                spouse_id_number, spouse_telephone, shares, monthly_saving) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    name,
+                    email,
+                    hashedPassword,
+                    identification_number,
+                    date_of_birth,
+                    place_of_birth,
+                    residence_place,
+                    telephone,
+                    address,
+                    position,
+                    place_of_working,
+                    marital_status,
+                    spouse_name,
+                    spouse_id_number,
+                    spouse_telephone,
+                    shares,
+                    monthly_saving,
+                ]
+            );
+
+            const userId = userResult.insertId;
+
+            const accountNumber = await generateAccountNumber();
+            await db.query(
+                'INSERT INTO Accounts (user_id, balance, accountnumber) VALUES (?, ?, ?)',
+                [userId, 0, accountNumber]
+            );
+
+            await logAction(
+                req.user?.userId,
+                `Batch registered user ${name} and created an account`,
+                'Users & Accounts',
+                `User ID=${userId}, Email=${email}, Account Number=${accountNumber}`
+            );
+
+            const mailOptions = {
+                from: process.env.EMAIL_USER,
+                to: email,
+                subject: 'Welcome to CEPEDHU - Your Default Password',
+                text: `Dear ${name},\n\nYour account has been successfully created. Your account number is: ${accountNumber}.\nYour default password is: ${defaultPassword}\n\nPlease use https://cepedhu.xyz to log in and reset your password immediately.\n\nBest regards,\nThe CEPEDHU WEB DEV Team`,
+            };
+
+            await transporter.sendMail(mailOptions);
+        }
+
+        res.json({ message: 'Batch registration completed successfully.' });
+    } catch (error) {
+        console.error('Error during batch registration:', error.stack || error.message);
+        res.status(500).json({ error: error.message });
+    }
+};
+
+
 exports.updateUser = async (req, res) => {
     const { id } = req.params;
     const updates = req.body;
@@ -256,6 +365,8 @@ exports.updateUser = async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 };
+
+
 
 exports.deleteUser = async (req, res) => {
     const { id } = req.params;
